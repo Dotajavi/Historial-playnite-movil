@@ -510,6 +510,7 @@ export function App() {
   const debouncedBibQuery = useDebounced(bibQuery.trim());
   const [bibSort, setBibSort] = useState<"titulo" | "fuente" | "horas">("titulo");
   const [adding, setAdding] = useState(false);
+  const [recienAnadido, setRecienAnadido] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   // Movimientos del historial pintados de inicio (actividad y ediciones por
@@ -646,20 +647,28 @@ export function App() {
 
   const addGame = useMutation({
     mutationFn: (f: FormState) => api.addGame(formPayload(f)),
-    onSuccess: (_res, f) => {
+    onSuccess: ({ id }, f) => {
       setAdding(false);
+      setRecienAnadido(id);
+      setSelectedId(id);
       setNotice(`«${f.title}» añadido.`);
       invalidate();
     },
     onError: () => {},
   });
 
-  // Vuelve a leer lo que haya mandado el PC.
+  // Por la vía de Drive, pide a Google que lo mire ahora; después vuelve a leer lo que haya llegado.
   const recargar = useMutation({
     mutationFn: async () => {
       setNotice("");
-      await queryClient.refetchQueries({ queryKey: ["summary"] }, { throwOnError: true });
-      invalidate(["games-page", "history"]);
+      try {
+        const { estado } = await api.actualizarAhora({});
+        if (estado === "igual") setNotice("No hay partidas nuevas en Drive. Si acabas de cerrar un juego, espera un minuto y prueba otra vez.");
+      } finally {
+        // También tras un fallo: puede haber llegado algo, y la causa está en el resumen.
+        await queryClient.refetchQueries({ queryKey: ["summary"] }, { throwOnError: true });
+        invalidate(["games-page", "history"]);
+      }
     },
     onError: (e) => setNotice(`No se pudo actualizar: ${e.message}.`),
   });
@@ -779,7 +788,7 @@ export function App() {
               <div className="min-w-0 max-w-xl">
                 <h2 className="font-black">Playnite</h2>
                 <p className="mt-0.5 text-sm text-[var(--dim)]">
-                  Tu PC manda las partidas al cerrar cada juego en Playnite. Las horas solo suben y repetir no duplica nada; tus estados, notas,
+                  Las partidas llegan solas después de cerrar cada juego en Playnite. Las horas solo suben y repetir no duplica nada; tus estados, notas,
                   carátulas y capturas no se tocan.
                 </p>
                 {playnite?.checkedAt && (
@@ -1108,6 +1117,7 @@ export function App() {
         <GameDetail
           key={selected.id}
           game={selected}
+          buscarFicha={selected.id === recienAnadido && !selected.coverUrl}
           onClose={() => setSelectedId(null)}
           invalidate={invalidate}
           setNotice={setNotice}

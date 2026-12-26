@@ -1,24 +1,24 @@
 // Después de importar: carátulas desde Playnite y enlace y nota de Metacritic.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import sharp from "sharp";
 import { WEB as PUBLICADA } from "../ajustes.ts";
 import type { Acciones } from "../server/acciones.ts";
 import { direcciones, leerFicha } from "../server/metacritic.ts";
+import { CARPETA } from "./comun.ts";
 
 // Sin nada, la web de este PC; con --publicada o --al-cerrar, la de ajustes.ts.
 // La llave (npm run llave -- pc) solo viaja a la publicada.
-const publicada = process.argv.includes("--publicada") || process.argv.includes("--al-cerrar");
+export const publicada = process.argv.includes("--publicada") || process.argv.includes("--al-cerrar");
 export const WEB = process.env.REGISTRO_URL ?? (publicada ? PUBLICADA : "http://127.0.0.1:8788");
 export function llavePC(): Record<string, string> {
-  const ruta = join(homedir(), ".registro-juegos", "pc.llave");
+  const ruta = join(CARPETA, "pc.llave");
   return WEB.startsWith("https://") && existsSync(ruta) ? { authorization: `Bearer ${readFileSync(ruta, "utf8").trim()}` } : {};
 }
 
 type Llamar = <T>(action: string, args: unknown) => Promise<T>;
 type Respuesta<K extends keyof Acciones> = Awaited<ReturnType<Acciones[K]["hacer"]>>;
-const IMAGENES = join(process.env.APPDATA ?? "", "Playnite/library/files");
+export const IMAGENES = join(process.env.APPDATA ?? "", "Playnite/library/files");
 
 // En la carpeta de cada juego hay icono, fondo y carátula: esta es la vertical.
 // Si el exportador dice cuál está puesta en Playnite, manda esa.

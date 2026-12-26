@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acciones, subirImagen } from "../server/acciones.ts";
-import { direcciones, leerFicha } from "../server/metacritic.ts";
+import { direcciones, leerFicha, pedirCaratula } from "../server/metacritic.ts";
 import { crearD1 } from "./d1.ts";
 
 const html = (d: object) => `<script type="application/ld+json" data-hid="x">${JSON.stringify({ "@type": "VideoGame", ...d })}</script>`;
@@ -18,6 +18,33 @@ test("solo acepta la ficha si coinciden nombre y año", () => {
   assert.equal(leerFicha(html({ name: "DOOM", datePublished: "2016-05-13", url: "https://www.metacritic.com/game/doom/" }), "Doom", 1993), null);
   assert.ok(leerFicha(wake, "Alan Wake II", 2021), "acceso anticipado");
   assert.equal(leerFicha(html({ name: "X", url: "https://www.metacritic.com/game/x/" }), "X", null)!.nota, null);
+});
+test("rellena un juego añadido a mano con la ficha elegida", async () => {
+  const { db, sqlite } = crearD1();
+  sqlite.exec(`INSERT INTO games (id, title, status, genres, created_at, updated_at) VALUES (1, 'Final fantasy x', 'completado', '', 0, 0), (2, 'Zelda Majora', 'completado', 'mío', 0, 0)`);
+  const img = (n: string) => ({ "@type": "ImageObject", contentUrl: `https://www.metacritic.com/a/img/resize/ab/catalog/provider/6/3/${n}.jpg?auto=webp&fit=crop` });
+  const pagina = (name: string, slug: string) => html({ name, datePublished: "2001-12-17", url: `https://www.metacritic.com/game/${slug}/`, genre: "JRPG", gamePlatform: ["PlayStation 2"], aggregateRating: { ratingValue: 92 }, screenshot: [img("ancha"), img("6-1-9-13")] });
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async (u) => (String(u).endsWith("/final-fantasy-x/") ? new Response(pagina("Final Fantasy X", "final-fantasy-x")) : String(u).endsWith("/mm/") ? new Response(pagina("The Legend of Zelda: Majora's Mask", "mm")) : new Response("", { status: 404 }));
+    const { ficha } = await acciones.metacriticBuscar.hacer(db, { id: 1, url: null });
+    assert.deepEqual(ficha, { url: "https://www.metacritic.com/game/final-fantasy-x/", titulo: "Final Fantasy X", anio: 2001, nota: 92, generos: ["JRPG"], plataformas: ["PlayStation 2"], caratula: "6/3/6-1-9-13.jpg" });
+    const { caratula: _c, ...datos } = ficha!;
+    await acciones.metacriticAplicar.hacer(db, { id: 1, ...datos });
+    const g = (await acciones.getGame.hacer(db, { id: 1 })).game!;
+    assert.deepEqual([g.title, g.metacriticUrl, g.metacriticScore, g.releaseYear, g.platforms, g.genres, g.status], ["Final Fantasy X", ficha!.url, 92, 2001, "PlayStation 2", "JRPG", "completado"]);
+    assert.equal((await acciones.metacriticBuscar.hacer(db, { id: 2, url: null })).ficha, null, "título distinto");
+    const otra = (await acciones.metacriticBuscar.hacer(db, { id: 2, url: "https://www.metacritic.com/game/mm/" })).ficha!;
+    const { caratula: _d, ...suyos } = otra;
+    await acciones.metacriticAplicar.hacer(db, { id: 2, ...suyos });
+    const z = (await acciones.getGame.hacer(db, { id: 2 })).game!;
+    assert.deepEqual([z.title, z.genres, z.metacriticScore], ["Zelda Majora", "mío", 92], "lo escrito a mano se queda");
+    await assert.rejects(acciones.metacriticBuscar.hacer(db, { id: 2, url: "https://ejemplo.com/game/x/" }), /ficha de Metacritic/);
+    globalThis.fetch = async () => new Response("", { status: 403 });
+    await assert.rejects(acciones.metacriticBuscar.hacer(db, { id: 2, url: null }), /no responde/);
+    assert.equal((await pedirCaratula("../../x")).status, 400);
+    assert.equal((await pedirCaratula("6/3/a.jpg")).status, 502);
+  } finally { globalThis.fetch = original; }
 });
 test("si cambia la carátula en Playnite se renueva, salvo que haya una propia", async () => {
   const { db, sqlite } = crearD1();

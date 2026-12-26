@@ -5,14 +5,15 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { ENTORNO, WRANGLER } from "./comun.ts";
 
 const LOCAL = process.env.REGISTRO_LOCAL ?? ".wrangler/state";
 // REGISTRO_DESTINO: otra base local en vez de la publicada, para ensayar.
 const destino = process.env.REGISTRO_DESTINO ? ["--local", "--persist-to", process.env.REGISTRO_DESTINO] : ["--remote", "--env", "production"];
 const TABLAS = ["games", "credit_shots", "activity", "playnite_sessions", "playnite_game_ids", "playnite_ignored"];
 function d1(...args: string[]): string {
-  return execFileSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "d1", "execute", "registro-juegos", ...destino, "--yes", "--json", ...args],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1e8, env: { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true" } });
+  return execFileSync(process.execPath, [WRANGLER, "d1", "execute", "registro-juegos", ...destino, "--yes", "--json", ...args],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1e8, env: ENTORNO });
 }
 function contar(): number {
   const s = d1("--command", "SELECT count(*) n FROM games");

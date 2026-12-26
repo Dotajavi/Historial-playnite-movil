@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { STATUSES, claveMeta, claveOrden, fechaMadrid, normalizar, type GameStatus } from "./comun.ts";
 import { puedeAccion, puedeImagen, type Quien } from "./acceso.ts";
+import { direcciones, mismoTitulo, pedirFicha, type Ficha } from "./metacritic.ts";
 import type { Cambios, EstadoActual, FichaActual } from "./playnite.ts";
 
 // Error con un texto pensado para enseñarlo tal cual en la interfaz.
@@ -275,8 +276,8 @@ export const acciones = {
   deleteGame: accion(z.object({ id }), async (db, a) => {
     const antes = await ficha(db, a.id);
     await db.batch([
-      // Se recuerdan sus ids para que la siguiente importación no la recree.
-      db.prepare("INSERT OR IGNORE INTO playnite_ignored SELECT playnite_id, ?, ? FROM playnite_game_ids WHERE game_id = ?").bind(antes.title, Date.now(), a.id),
+      // Se recuerda cuándo, para que solo vuelva si se juega después.
+      db.prepare("INSERT OR REPLACE INTO playnite_ignored SELECT playnite_id, ?, ? FROM playnite_game_ids WHERE game_id = ?").bind(antes.title, Date.now(), a.id),
       db.prepare("DELETE FROM images WHERE key IN (SELECT image_key FROM credit_shots WHERE game_id = ?1 UNION SELECT cover_key FROM games WHERE id = ?1)").bind(a.id),
       db.prepare("DELETE FROM credit_shots WHERE game_id = ?").bind(a.id),
       db.prepare("DELETE FROM playnite_sessions WHERE game_id = ?").bind(a.id),
@@ -337,14 +338,14 @@ export const acciones = {
 
   // --- Script del PC ---
   playniteEstado: accion(z.object({}), async (db): Promise<EstadoActual> => {
-    const [juegos, ids, sesiones, ignorados, maximo] = await db.batch([
+    const [juegos, ids, sesiones, eliminados, maximo] = await db.batch([
       db.prepare(
         `SELECT id, title, status, hours, platform, platforms, genres, release_year releaseYear, times_played timesPlayed, favorite,
            installed, hidden, playnite_added_at playniteAddedAt, last_played_at lastPlayedAt FROM games`,
       ),
       db.prepare("SELECT playnite_id playniteId, game_id gameId FROM playnite_game_ids"),
       db.prepare("SELECT game_id gameId, session_at sessionAt FROM playnite_sessions"),
-      db.prepare("SELECT playnite_id playniteId FROM playnite_ignored"),
+      db.prepare("SELECT playnite_id playniteId, created_at desde FROM playnite_ignored"),
       // También cuenta el historial: un id borrado no se reutiliza.
       db.prepare("SELECT max(coalesce((SELECT max(id) FROM games), 0), coalesce((SELECT max(game_id) FROM activity), 0)) n"),
     ]);
@@ -352,7 +353,7 @@ export const acciones = {
       juegos: juegos!.results as unknown as FichaActual[],
       ids: ids!.results as EstadoActual["ids"],
       sesiones: sesiones!.results as EstadoActual["sesiones"],
-      ignorados: (ignorados!.results as { playniteId: string }[]).map((i) => i.playniteId),
+      eliminados: eliminados!.results as EstadoActual["eliminados"],
       siguienteId: (maximo!.results[0] as { n: number }).n + 1,
     };
   }),
@@ -410,6 +411,42 @@ export const acciones = {
     return { juegos: results };
   }),
 
+  // Busca la ficha de un juego en Metacritic, por su título o por el enlace que
+  // se pegue. Solo la enseña: no guarda nada.
+  metacriticBuscar: accion(z.object({ id, url: z.string().trim().max(500).nullable() }), async (db, a): Promise<{ ficha: Ficha | null }> => {
+    const g = await db.prepare("SELECT title, release_year anio, metacritic_url url FROM games WHERE id = ?").bind(a.id).first<{ title: string; anio: number | null; url: string | null }>();
+    if (!g) throw new Aviso("Ese juego ya no existe.");
+    const elegida = enlaceMetacritic(a.url || g.url);
+    try {
+      for (const url of elegida ? [elegida] : direcciones(g.title, g.anio)) {
+        const ficha = await pedirFicha(url);
+        if (ficha && (elegida || mismoTitulo(ficha.titulo, g.title))) return { ficha };
+      }
+    } catch (e) {
+      console.error(e);
+      throw new Aviso("Metacritic no responde ahora. Prueba dentro de un rato");
+    }
+    return { ficha: null };
+  }),
+  // Guarda la ficha elegida. Enlace y nota se cambian; año, plataformas y géneros
+  // solo rellenan huecos. El título solo se corrige si es el mismo («final
+  // fantasy x») y el juego no viene de Playnite.
+  metacriticAplicar: accion(z.object({
+    id, url: z.string().trim().max(500), titulo: z.string().trim().min(1).max(200), nota: z.number().int().min(0).max(100).nullable(),
+    anio: z.number().int().min(1950).max(2100).nullable(), generos: z.array(z.string().max(80)).max(20), plataformas: z.array(z.string().max(80)).max(40),
+  }), async (db, a) => {
+    const g = await db.prepare("SELECT title, platform, genres, EXISTS (SELECT 1 FROM playnite_game_ids WHERE game_id = games.id) playnite FROM games WHERE id = ?")
+      .bind(a.id).first<{ title: string; platform: string; genres: string; playnite: number }>();
+    if (!g) throw new Aviso("Ese juego ya no existe.");
+    const titulo = !g.playnite && mismoTitulo(a.titulo, g.title) ? a.titulo : g.title;
+    const generos = g.genres || a.generos.join(", ").slice(0, 200);
+    await db.prepare(
+      `UPDATE games SET title = ?, sort_title = ?, meta_key = ?, genres = ?, metacritic_url = ?, metacritic_score = coalesce(?, metacritic_score),
+         release_year = coalesce(release_year, ?), platforms = CASE WHEN platforms = '' THEN ? ELSE platforms END, metacritic_checked_at = ?, updated_at = ? WHERE id = ?`,
+    ).bind(titulo, claveOrden(titulo), claveMeta(g.platform, generos), generos, enlaceMetacritic(a.url), a.nota, a.anio, a.plataformas.join(", ").slice(0, 200), Date.now(), Date.now(), a.id).run();
+    return { titulo };
+  }),
+
   // La biblioteca sin jugar no se consulta. Lo no encontrado, o sin nota
   // todavía, se vuelve a mirar pasados 30 días.
   metacriticPendientes: accion(z.object({ limite: z.number().int().min(1).max(2000) }), async (db, a) => {
@@ -428,6 +465,20 @@ export const acciones = {
          metacritic_checked_at = ? WHERE id = ?`,
     ).bind(enlaceMetacritic(a.url), a.nota, Date.now(), a.id).run();
     return { ok: true };
+  }),
+
+  // Vía de Google Drive. El botón: pide al programa de Google que mire Drive ya. Las cuentas las hace
+  // él; aquí solo se espera su respuesta.
+  actualizarAhora: accion(z.object({}), async (db): Promise<{ estado: "nuevo" | "igual" | "fallo" | "sin_configurar" }> => {
+    const url = (await db.prepare("SELECT aviso_url url FROM playnite_state WHERE id = 1").first<{ url: string | null }>())?.url;
+    if (!url) return { estado: "sin_configurar" };
+    let cuerpo: { estado?: string } | null = null;
+    try {
+      const res = await fetch(url, { method: "POST", body: "{}", signal: AbortSignal.timeout(90_000) });
+      cuerpo = res.ok ? await res.json() : null;
+    } catch { /* sin respuesta o no es JSON: se dice abajo */ }
+    if (cuerpo?.estado !== "nuevo" && cuerpo?.estado !== "igual" && cuerpo?.estado !== "fallo") throw new Aviso("Google no ha respondido bien; se volverá a mirar solo en unos minutos");
+    return { estado: cuerpo.estado };
   }),
 
   // Un fallo del script se ve en la web con su causa.

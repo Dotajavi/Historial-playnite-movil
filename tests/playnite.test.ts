@@ -78,6 +78,33 @@ test("un juego eliminado a mano no vuelve al reimportar", async () => {
   assert.equal((await importar(db, b, act())).nuevos.length, 0);
 });
 
+test("un juego eliminado solo vuelve si se juega después, y sin sus partidas de antes", async () => {
+  const { db } = crearD1();
+  const cuando = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+  const b = bib({ nombre: "Prueba corta", id_playnite: "m", estado: "Played", horas_jugadas: 0.1, ultima_vez: cuando(-60) });
+  const antes = sesion(cuando(-60), 5);
+  const a1 = act({ nombre: "Prueba corta", id_playnite: "m", sesiones_recientes: [antes] });
+  const { nuevos } = await importar(db, b, a1);
+  await acciones.deleteGame.hacer(db, { id: nuevos[0]!.id });
+  const igual = await importar(db, b, a1);
+  assert.deepEqual([igual.nuevos, igual.sesiones], [[], []]);
+  const a2 = act({ nombre: "Prueba corta", id_playnite: "m", sesiones_recientes: [antes, sesion(cuando(60), 30)] });
+  const vuelve = await importar(db, b, a2);
+  assert.deepEqual([vuelve.nuevos.length, vuelve.nuevos[0]!.status, vuelve.sesiones.map((s) => s.minutes)], [1, "jugado", [30]]);
+  const otra = await importar(db, b, a2);
+  assert.deepEqual([otra.nuevos, otra.cambios, otra.sesiones], [[], [], []]);
+  // La última vez de Playnite, sin zona horaria, no lo revive el mismo día.
+  const { db: db2 } = crearD1();
+  const hoy = (d: number) => bib({ nombre: "Otro", id_playnite: "o", estado: "Played", horas_jugadas: 1, ultima_vez: cuando(d * 1440).slice(0, 10) + "T23:59:00" });
+  await acciones.deleteGame.hacer(db2, { id: (await importar(db2, hoy(0), act())).nuevos[0]!.id });
+  assert.equal((await importar(db2, hoy(-1), act())).nuevos.length, 0);
+  assert.equal((await importar(db2, hoy(2), act())).nuevos.length, 1);
+  // Eliminarlo otra vez cuenta desde la nueva fecha.
+  await db.prepare("UPDATE playnite_ignored SET created_at = 0").run();
+  await acciones.deleteGame.hacer(db, { id: vuelve.nuevos[0]!.id });
+  assert.equal((await importar(db, b, a1)).nuevos.length, 0);
+});
+
 test("dos fichas posibles: no se elige ninguna y se avisa", async () => {
   const { db } = crearD1();
   await nuevo(db, { title: "Doom" });

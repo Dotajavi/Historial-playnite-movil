@@ -59,7 +59,8 @@ export interface EstadoActual {
   juegos: FichaActual[];
   ids: { playniteId: string; gameId: number }[];
   sesiones: { gameId: number; sessionAt: string }[];
-  ignorados: string[];
+  // Eliminados a mano y cuándo (ms): solo vuelven si se juegan después.
+  eliminados: { playniteId: string; desde: number }[];
   // Primer id libre: las fichas nuevas se numeran al calcular los cambios.
   siguienteId: number;
 }
@@ -149,7 +150,15 @@ export function calcularCambios(estado: EstadoActual, biblioteca: Biblioteca, ac
   const fichas = new Map(estado.juegos.map((g) => [g.id, { ...g }]));
   const originales = new Map(estado.juegos.map((g) => [g.id, g]));
   const idAFicha = new Map(estado.ids.map((i) => [i.playniteId, i.gameId]));
-  const ignorados = new Set(estado.ignorados);
+  const eliminados = new Map(estado.eliminados.map((e) => [e.playniteId, e.desde]));
+  const despues = (playniteId: string, fecha: string | null) => !eliminados.has(playniteId) || (fecha !== null && Date.parse(fecha) > eliminados.get(playniteId)!);
+  const vueltos = new Set(actividad.juegos.filter((j) => j.sesiones_recientes.some((s) => despues(j.id_playnite, s.fecha))).map((j) => j.id_playnite));
+  // «Última vez» no trae zona horaria: solo cuenta si es de otro día posterior.
+  for (const e of biblioteca.juegos) {
+    const desde = eliminados.get(e.id_playnite);
+    if (desde !== undefined && (dia(e.ultima_vez) ?? "") > fechaMadrid(new Date(desde)).slice(0, 10)) vueltos.add(e.id_playnite);
+  }
+  const omitir = (playniteId: string) => eliminados.has(playniteId) && !vueltos.has(playniteId) && !idAFicha.has(playniteId);
   const porTitulo = new Map<string, number[]>();
   const porCanonico = new Map<string, number[]>();
   const indexar = (g: { id: number; title: string }) => {
@@ -175,7 +184,7 @@ export function calcularCambios(estado: EstadoActual, biblioteca: Biblioteca, ac
   let omitidos = 0;
   const sinCasar: string[] = [];
   for (const e of biblioteca.juegos) {
-    if (ignorados.has(e.id_playnite) && !idAFicha.has(e.id_playnite)) { omitidos++; continue; }
+    if (omitir(e.id_playnite)) { omitidos++; continue; }
     if (!e.nombre) { sinCasar.push("(sin nombre)"); continue; }
     anadir(grupos, claveTitulo(e.nombre), e);
   }
@@ -233,13 +242,15 @@ export function calcularCambios(estado: EstadoActual, biblioteca: Biblioteca, ac
   for (const j of actividad.juegos) {
     let id = idAFicha.get(j.id_playnite);
     if (id === undefined) {
-      if (ignorados.has(j.id_playnite)) continue;
+      if (omitir(j.id_playnite)) continue;
       const porNombre = casarTitulo(j.nombre);
       if (typeof porNombre === "number") id = porNombre;
     }
     const g = id === undefined ? undefined : fichas.get(id);
     if (!g) { if (j.sesiones_recientes.length) sesionesSinFicha.push(j.nombre); continue; }
     for (const s of j.sesiones_recientes) {
+      // Si el juego se eliminó, sus partidas de antes no vuelven.
+      if (!despues(j.id_playnite, s.fecha)) continue;
       const instante = new Date(s.fecha);
       const sessionAt = instante.toISOString();
       const clave = `${g.id}|${sessionAt}`;

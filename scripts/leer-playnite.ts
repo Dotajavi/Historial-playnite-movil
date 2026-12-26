@@ -1,10 +1,10 @@
 // Lee los datos de Playnite en este PC. Solo lectura.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { ficheroActividad, ficheroBiblioteca, type Actividad, type Biblioteca } from "../server/playnite.ts";
+import { CARPETA } from "./comun.ts";
 
-const BIBLIOTECA = join(homedir(), ".registro-juegos", "biblioteca.json"); // la deja pc/al-cerrar.ps1
+const BIBLIOTECA = join(CARPETA, "biblioteca.json"); // la deja pc/al-cerrar.ps1
 // Carpeta de datos del complemento GameActivity, que apunta cada partida.
 const SESIONES = join(process.env.APPDATA ?? "", "Playnite/ExtensionsData/afbb1a0d-04a1-4d0c-9afa-c6e42ca855b4/GameActivity");
 const DIAS = 90;

@@ -5,10 +5,11 @@ import {
   ChevronLeft,
   ExternalLink,
   ImagePlus,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
-import { api, subirImagen } from "./api";
+import { api, buscarCaratulas, caratulaMetacritic, subirImagen, urlCaratula, usarCaratula } from "./api";
 import {
   Cover,
   MetaBadge,
@@ -29,7 +30,7 @@ import {
   type Game, type Status
 } from "./shared";
 
-// Código no inicial (ficha, formulario, capturas y buscador de carátulas):
+// Código no inicial (ficha, formulario, capturas y datos de Metacritic):
 // se carga con React.lazy al abrir una ficha o añadir un juego, para que el
 // arranque solo parsee y ejecute la portada y la navegación.
 
@@ -216,10 +217,136 @@ function CreditViewer({
   );
 }
 
+// Cuadrícula de carátulas para elegir una tocándola.
+function OtrasCaratulas({ juego, titulo, onGuardado }: { juego: number; titulo: string; onGuardado: () => void }) {
+  const [texto, setTexto] = useState(titulo);
+  const [buscado, setBuscado] = useState(titulo);
+  const q = useQuery({ queryKey: ["caratulas", buscado], queryFn: () => buscarCaratulas(buscado), retry: false, staleTime: 10 * 60_000 });
+  const elegir = useMutation({ mutationFn: (url: string) => usarCaratula(juego, url), onSuccess: onGuardado });
+  return (
+    <div className="mt-4 border-t border-[var(--border)] pt-3">
+      <form onSubmit={(e) => { e.preventDefault(); if (texto.trim()) setBuscado(texto.trim()); }}>
+        <label className={labelCls} htmlFor="car-texto">Elige una carátula (mejor con el título en inglés)</label>
+        <div className="flex gap-2">
+          <input id="car-texto" className={inputCls} value={texto} onChange={(e) => setTexto(e.target.value)} />
+          <button type="submit" className="shrink-0 rounded-xl border border-[var(--border)] px-4 py-2.5 font-black">Buscar</button>
+        </div>
+      </form>
+      {q.isFetching ? <p role="status" className="mt-3 text-sm text-[var(--dim)]">Buscando…</p>
+      : q.isError ? <p role="alert" className="mt-3 text-sm font-semibold text-red-500">{q.error.message}.</p>
+      : !q.data?.length ? <p className="mt-3 text-sm">No hay carátulas con ese título.</p>
+      : (
+        <ul className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
+          {q.data.map((o) => (
+            <li key={o.url}>
+              <button type="button" disabled={elegir.isPending} onClick={() => elegir.mutate(o.url)} className="block w-full text-left disabled:opacity-50">
+                <img src={o.url} alt={`Usar la carátula de ${o.titulo}`} loading="lazy" className="aspect-[3/4] w-full rounded-lg bg-[var(--surface2)] object-contain" />
+                <span className="mt-1 line-clamp-2 block text-xs text-[var(--dim)]">{elegir.isPending && elegir.variables === o.url ? "Guardando…" : o.titulo}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {elegir.isError && <p role="alert" className="mt-2 text-sm font-semibold text-red-500">No se pudo guardar: {elegir.error.message}.</p>}
+    </div>
+  );
+}
+
+// Busca el juego en Metacritic y, si es el correcto, rellena la ficha.
+function DatosMetacritic({ game, alEmpezar, onGuardado }: { game: Game; alEmpezar: boolean; onGuardado: (aviso: string) => void }) {
+  const [abierto, setAbierto] = useState(alEmpezar);
+  const [enlace, setEnlace] = useState("");
+  const [pegado, setPegado] = useState<string | null>(null);
+  const [otras, setOtras] = useState(false);
+  const [apaisada, setApaisada] = useState<string | null>(null);
+  const buscarQ = useQuery({
+    queryKey: ["metacritic", game.id, pegado],
+    queryFn: () => api.metacriticBuscar({ id: game.id, url: pegado }),
+    enabled: abierto, retry: false, staleTime: 5 * 60_000, gcTime: 0,
+  });
+  const hallada = buscarQ.data?.ficha ?? null;
+  // Una imagen apaisada no es la carátula: se usan solo los datos.
+  const ficha = hallada && hallada.caratula === apaisada ? { ...hallada, caratula: null } : hallada;
+  const usar = useMutation({
+    mutationFn: async (conCaratula: boolean) => {
+      const { caratula, ...datos } = ficha!;
+      await api.metacriticAplicar({ id: game.id, ...datos });
+      if (conCaratula && caratula) await caratulaMetacritic(game.id, caratula);
+    },
+    onSuccess: (_r, conCaratula) => {
+      // Si aún falta la carátula, se queda abierto para elegir otra.
+      if ((conCaratula && ficha?.caratula) || game.coverUrl) setAbierto(false); else setOtras(true);
+      setPegado(null); setEnlace("");
+      onGuardado(`Datos de Metacritic guardados para «${game.title}».`);
+    },
+  });
+  if (!abierto) {
+    return (
+      <button type="button" onClick={() => { usar.reset(); setAbierto(true); }} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-2.5 font-bold">
+        <Search size={16} /> {game.metacriticUrl ? "Actualizar desde Metacritic" : "Buscar carátula y datos"}
+      </button>
+    );
+  }
+  const boton = "rounded-xl px-4 py-2.5 font-black disabled:opacity-50";
+  return (
+    <section aria-label="Datos de Metacritic" className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-black">Metacritic</h3>
+        <button type="button" onClick={() => setAbierto(false)} aria-label="Cerrar Metacritic" className="rounded-full border border-[var(--border)] p-1.5"><X size={15} /></button>
+      </div>
+      {buscarQ.isFetching ? <p role="status" className="mt-2 text-sm text-[var(--dim)]">Buscando…</p>
+      : buscarQ.isError ? <p role="alert" className="mt-2 text-sm font-semibold text-red-500">{buscarQ.error.message}</p>
+      : ficha ? (
+        <>
+          <div className="mt-3 flex gap-3">
+            {ficha.caratula && <img src={urlCaratula(ficha.caratula)} alt={`Carátula de ${ficha.titulo} en Metacritic`} className="w-24 shrink-0 self-start rounded-lg"
+              onLoad={(e) => { if (e.currentTarget.naturalWidth > e.currentTarget.naturalHeight * 1.1) setApaisada(ficha.caratula); }} />}
+            <div className="min-w-0 text-sm">
+              <p className="text-base font-black">{ficha.titulo}</p>
+              <p className="mt-1 text-[var(--dim)]">{[ficha.anio, ...ficha.plataformas].filter(Boolean).join(" · ")}</p>
+              {ficha.generos.length > 0 && <p className="mt-1 text-[var(--dim)]">{ficha.generos.join(", ")}</p>}
+              <p className="mt-1 font-bold">{ficha.nota === null ? "Sin nota" : `Nota: ${ficha.nota}`}</p>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" disabled={usar.isPending} onClick={() => usar.mutate(true)} className={`${boton} bg-[var(--accent)] text-[var(--on-accent)]`}>
+              {usar.isPending ? "Guardando…" : ficha.caratula ? "Usar datos y carátula" : "Usar estos datos"}
+            </button>
+            {game.coverUrl && ficha.caratula && (
+              <button type="button" disabled={usar.isPending} onClick={() => usar.mutate(false)} className={`${boton} border border-[var(--border)]`}>Solo los datos</button>
+            )}
+          </div>
+          {usar.isError && <p role="alert" className="mt-2 text-sm font-semibold text-red-500">No se pudo guardar todo: {usar.error.message}.</p>}
+        </>
+      ) : <p className="mt-2 text-sm">No lo encuentro con ese título. Suele pasar con títulos en español o abreviados.</p>}
+      {!buscarQ.isFetching && (
+        <form className="mt-4 border-t border-[var(--border)] pt-3" onSubmit={(e) => { e.preventDefault(); if (enlace.trim()) { usar.reset(); setPegado(enlace.trim()); } }}>
+          <label className={labelCls} htmlFor="mc-enlace">{ficha ? "¿No es este? Pega su enlace" : "Pega su enlace de Metacritic"}</label>
+          <div className="flex gap-2">
+            <input id="mc-enlace" type="url" className={inputCls} value={enlace} onChange={(e) => setEnlace(e.target.value)} placeholder="https://www.metacritic.com/game/…" />
+            <button type="submit" className={`${boton} shrink-0 border border-[var(--border)]`}>Ver</button>
+          </div>
+          <a href={enlaceMetacritic({ ...game, metacriticUrl: null })} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)] underline">
+            Buscarlo en Metacritic <ExternalLink size={13} />
+          </a>
+        </form>
+      )}
+      {otras ? (
+        <OtrasCaratulas juego={game.id} titulo={hallada?.titulo ?? game.title} onGuardado={() => { setAbierto(false); setOtras(false); onGuardado(`Carátula guardada para «${game.title}».`); }} />
+      ) : !buscarQ.isFetching && (
+        <button type="button" onClick={() => setOtras(true)} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-2.5 font-bold">
+          <ImagePlus size={16} /> Elegir otra carátula
+        </button>
+      )}
+    </section>
+  );
+}
+
 export function GameDetail({
-  game, onClose, invalidate, setNotice,
+  game, buscarFicha = false, onClose, invalidate, setNotice,
 }: {
   game: Game;
+  buscarFicha?: boolean;
   onClose: () => void;
   invalidate: (keys?: (string | (string | number)[])[]) => void;
   setNotice: (s: string) => void;
@@ -350,6 +477,12 @@ export function GameDetail({
           </div>
         </div>
       </div>
+
+      <DatosMetacritic
+        game={game}
+        alEmpezar={buscarFicha}
+        onGuardado={(aviso) => { setNotice(aviso); invalidate([["game", game.id], "summary", "games-page", "history"]); }}
+      />
 
       {game.notes && <p className="mt-4 whitespace-pre-wrap rounded-xl bg-[var(--bg)] px-4 py-3 text-sm">{game.notes}</p>}
 
@@ -511,7 +644,7 @@ export function GameDetail({
         ) : (
           <>
             <p className="w-full text-sm font-semibold">
-              Se borran también sus notas y capturas, y no volverá a aparecer al actualizar Playnite. No se puede deshacer.
+              Se borran también sus notas, capturas y partidas. Solo volverá a aparecer si lo juegas otra vez. No se puede deshacer.
             </p>
             <button type="button" onClick={() => remove.mutate()} disabled={remove.isPending} className="rounded-xl bg-red-600 px-4 py-2.5 font-black text-white disabled:opacity-50">
               Sí, eliminar

@@ -2,21 +2,25 @@
 // completa carátulas y Metacritic.
 //   npm run importar                    a la web de este PC (npm run web)
 //   npm run importar -- --publicada     a la publicada
+// Por la vía de Google Drive, en vez de enviarlo a la publicada lo deja en Drive.
 //   … --todo                            busca en Metacritic todos los juegos de una vez
 // Playnite lo lanza con --al-cerrar: espera a GameActivity, reintenta y apunta el
 // resultado en %USERPROFILE%\.registro-juegos\importar.log
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { VIA } from "../ajustes.ts";
 import { calcularCambios, type EstadoActual } from "../server/playnite.ts";
-import { WEB, buscarMetacritic, llavePC, ponerCaratulas } from "./fichas.ts";
+import { CARPETA } from "./comun.ts";
+import { carpetaDrive, dejarEnDrive } from "./drive.ts";
+import { IMAGENES, WEB, buscarMetacritic, llavePC, ponerCaratulas, publicada } from "./fichas.ts";
 import { esperarReposo, leerActividad, leerBiblioteca } from "./leer-playnite.ts";
 
+const porDrive = publicada && VIA === "drive";
 const alCerrar = process.argv.includes("--al-cerrar");
-const REGISTRO = join(homedir(), ".registro-juegos", "importar.log");
+const REGISTRO = join(CARPETA, "importar.log");
 function decir(texto: string) {
   if (!alCerrar) { console.log(texto); return; }
-  mkdirSync(join(homedir(), ".registro-juegos"), { recursive: true });
+  mkdirSync(CARPETA, { recursive: true });
   if (existsSync(REGISTRO) && statSync(REGISTRO).size > 200_000) renameSync(REGISTRO, `${REGISTRO}.1`);
   appendFileSync(REGISTRO, `${new Date().toLocaleString("es-ES")} ${texto}\n`);
 }
@@ -33,6 +37,7 @@ async function importar(): Promise<string | null> {
   let importado = false;
   try {
     const biblioteca = leerBiblioteca(), actividad = leerActividad();
+    if (porDrive) { decir(await dejarEnDrive(carpetaDrive(), biblioteca, actividad, IMAGENES)); return null; }
     const cambios = calcularCambios(await llamar<EstadoActual>("playniteEstado", {}), biblioteca, actividad);
     await llamar("playniteAplicar", cambios);
     importado = true;
@@ -46,7 +51,7 @@ async function importar(): Promise<string | null> {
   }
 }
 
-if (WEB.includes("CAMBIAME")) { decir("Falta poner la dirección de tu web en ajustes.ts."); process.exit(1); }
+if (WEB.includes("CAMBIAME")) { decir("Falta terminar la instalación (INSTALAR.cmd)."); process.exit(1); }
 if (alCerrar) await esperarReposo();
 let fallo: string | null = null;
 for (let intento = 1; intento <= (alCerrar ? 5 : 1); intento++) {
@@ -56,6 +61,6 @@ for (let intento = 1; intento <= (alCerrar ? 5 : 1); intento++) {
   decir(fallo);
 }
 if (fallo) {
-  await llamar("playniteFallo", { causa: fallo.slice(0, 500) }).catch(() => decir("Tampoco se pudo avisar a la web."));
+  if (!porDrive) await llamar("playniteFallo", { causa: fallo.slice(0, 500) }).catch(() => decir("Tampoco se pudo avisar a la web."));
   process.exitCode = 1;
 }
