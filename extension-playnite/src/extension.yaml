@@ -1,0 +1,9 @@
+Id: RegistroDeJuegos_Dotajavi
+Name: Registro de juegos
+Author: Dotajavi
+Version: 0.1.0
+Module: RegistroJuegos.dll
+Type: GenericPlugin
+Links:
+  - Name: GitHub
+    Url: https://github.com/Dotajavi/registro-juegos
