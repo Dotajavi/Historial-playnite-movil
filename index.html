@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/icono.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>Registro de juegos</title>
+    <!-- La fuente principal se precarga en paralelo al JS: antes se pedía
+         recién cuando el JS inyectaba el @font-face, y el texto repintaba
+         al llegar. Solo el subconjunto latin; el resto, bajo demanda. -->
+    <link rel="preload" href="/client/assets/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <script>
+      // Primera petición en paralelo: getSummary (portada) se dispara aquí,
+      // en el <head>, mientras bajan y se parsean CSS y JS. Antes iba en
+      // serie detrás de React: HTML -> JS (parseo) -> POST -> portada.
+      // App.tsx consume esta promesa una vez y, si falla, reintenta por el
+      // cliente normal de acciones.
+      window.__registroSummaryPrefetch = {
+        startedAt: Date.now(),
+        promise: fetch("/actions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: "getSummary",
+            args: {},
+          }),
+        }).then(function (res) {
+          if (!res.ok) throw new Error("getSummary " + res.status);
+          return res.json();
+        }).then(function (body) {
+          if (!body || body.error || !("data" in body)) throw new Error("getSummary sin datos");
+          return body.data;
+        }),
+      };
+      // Que un fallo de la precarga no salga como error no capturado si
+      // React tarda en consumirla; App.tsx decide el reintento.
+      window.__registroSummaryPrefetch.promise.catch(function () {});
+    </script>
+    <style>
+      /* Esqueleto de arranque: pinta la estructura de la portada con el
+         propio HTML, sin esperar al JS. React lo sustituye al montar.
+         Colores de theme.css en claro y oscuro. */
+      html { background: #eceae2; }
+      body { margin: 0; }
+      /* Fuente solo del esqueleto: un body{} sin capa ganaría al @layer
+         base de theme.css y dejaría toda la app en system-ui. */
+      .boot { max-width: 64rem; margin: 0 auto; padding: 1rem 1rem 7rem; color: #17171c; font-family: system-ui, sans-serif; }
+      .boot-nav { display: flex; gap: .5rem; }
+      .boot-nav span {
+        flex: 1; text-align: center; padding: .65rem .25rem; border-radius: .75rem;
+        font-size: 11px; font-weight: 900; background: #f7f5ee; border: 1px solid #d4d0c0;
+      }
+      .boot-nav span:first-child { background: #4d7c0f; color: #f7fee7; border-color: transparent; }
+      .boot-card { margin-top: 1.25rem; border-radius: 1.5rem; background: #17171c; color: #eceae2; padding: 1rem; display: flex; gap: 1rem; }
+      .boot-cover { width: 6rem; aspect-ratio: 3/4; border-radius: 1rem; background: #23232d; flex: none; }
+      .boot-lines { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: .6rem; }
+      .boot-line { height: .8rem; border-radius: 999px; background: #3a3a46; }
+      .boot-grid { margin-top: 1rem; display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+      .boot-cell { border-radius: 1rem; background: #f7f5ee; padding: .9rem 1rem; }
+      .boot-cell .boot-line { background: #e2dfd2; }
+      .boot-status { margin-top: 1rem; font-size: .85rem; font-weight: 700; color: #5d5c55; }
+      @media (prefers-color-scheme: dark) {
+        html { background: #101014; }
+        .boot { color: #f2f0e9; }
+        .boot-nav span { background: #1a1a21; border-color: #2e2e3a; }
+        .boot-nav span:first-child { background: #c6f24e; color: #1a2405; }
+        .boot-card { background: #f2f0e9; color: #101014; }
+        .boot-cover { background: #e2dfd2; }
+        .boot-line { background: #d4d0c0; }
+        .boot-cell { background: #1a1a21; }
+        .boot-cell .boot-line { background: #23232d; }
+        .boot-status { color: #a3a099; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .boot-line, .boot-cover { animation: boot-pulse 1.2s ease-in-out infinite alternate; }
+        @keyframes boot-pulse { from { opacity: .55; } to { opacity: 1; } }
+      }
+    </style>
+    <script src="/client/main.tsx" type="module"></script>
+  </head>
+  <body>
+    <div id="raiz">
+      <div class="boot" data-boot-skeleton aria-hidden="true">
+        <div class="boot-nav">
+          <span>Portada</span><span>Registro</span><span>Biblio</span><span>Hist.</span>
+        </div>
+        <div class="boot-card">
+          <div class="boot-cover"></div>
+          <div class="boot-lines">
+            <div class="boot-line" style="width:55%"></div>
+            <div class="boot-line" style="width:85%"></div>
+            <div class="boot-line" style="width:40%"></div>
+          </div>
+        </div>
+        <div class="boot-grid">
+          <div class="boot-cell"><div class="boot-line" style="width:70%"></div><div class="boot-line" style="width:45%;margin-top:.6rem"></div></div>
+          <div class="boot-cell"><div class="boot-line" style="width:70%"></div><div class="boot-line" style="width:45%;margin-top:.6rem"></div></div>
+          <div class="boot-cell"><div class="boot-line" style="width:70%"></div><div class="boot-line" style="width:45%;margin-top:.6rem"></div></div>
+          <div class="boot-cell"><div class="boot-line" style="width:70%"></div><div class="boot-line" style="width:45%;margin-top:.6rem"></div></div>
+        </div>
+        <p class="boot-status">Cargando tu actividad…</p>
+      </div>
+    </div>
+  </body>
+</html>

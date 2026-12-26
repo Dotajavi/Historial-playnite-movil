@@ -1,0 +1,23 @@
+name = "registro-juegos"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-01"
+
+# Solo en este PC: la web local no pide llave. La publicada no hereda esto.
+[vars]
+LOCAL = "1"
+
+# Base local.
+[[d1_databases]]
+binding = "DB"
+database_name = "registro-juegos"
+database_id = "local"
+migrations_dir = "migrations"
+
+# Base publicada.
+[env.production.vars]
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "registro-juegos"
+database_id = "CAMBIAME" # el que da «wrangler d1 create»
+migrations_dir = "migrations"

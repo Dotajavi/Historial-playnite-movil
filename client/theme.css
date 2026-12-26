@@ -1,0 +1,64 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+/* Fuentes autoalojadas: las declara client/src/fonts.ts con @font-face
+   local (Archivo variable + IBM Plex Mono). El CSS externo de
+   fonts.googleapis.com bloqueaba el primer pintado en el móvil, y meterlas
+   por url() aquí las incrustaba en base64 dentro del CSS (156 KB). */
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --font-sans: "Archivo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #eceae2;
+  --surface: #f7f5ee;
+  --surface2: #e2dfd2;
+  --text: #17171c;
+  --dim: #5d5c55;
+  --border: #d4d0c0;
+  --accent: #4d7c0f;
+  --on-accent: #f7fee7;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101014;
+    --surface: #1a1a21;
+    --surface2: #23232d;
+    --text: #f2f0e9;
+    --dim: #a3a099;
+    --border: #2e2e3a;
+    --accent: #c6f24e;
+    --on-accent: #1a2405;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  body { font-family: var(--font-sans); }
+}
